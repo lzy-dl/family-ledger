@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Windows batch files must keep CRLF when checked out
+*.bat text eol=crlf
+*.cmd text eol=crlf
