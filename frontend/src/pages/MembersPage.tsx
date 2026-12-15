@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
-import { MemberDialog, OpeningBalanceDialog } from '../components/forms';
+import { MemberDialog, OpeningBalanceDialog, TypeManager } from '../components/forms';
+import type { TypeSection } from '../components/forms';
 import { ConfirmDialog, EmptyState, PageHeader, useToast } from '../components/ui';
 import { api } from '../lib/api';
 import { formatCurrency } from '../lib/format';
 import type {
   AssetType,
+  Institution,
   Member,
   MemberInput,
   OpeningBalance,
@@ -14,7 +16,9 @@ import type {
 export function MembersPage() {
   const [members, setMembers] = useState<Member[]>([]);
   const [assetTypes, setAssetTypes] = useState<AssetType[]>([]);
+  const [institutions, setInstitutions] = useState<Institution[]>([]);
   const [balances, setBalances] = useState<OpeningBalance[]>([]);
+  const [typeManagerOpen, setTypeManagerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -26,14 +30,16 @@ export function MembersPage() {
 
   const load = async () => {
     try {
-      const [memberList, typeList, balanceList] = await Promise.all([
+      const [memberList, typeList, balanceList, institutionList] = await Promise.all([
         api.members(),
         api.assetTypes(),
         api.openingBalances(),
+        api.institutions(),
       ]);
       setMembers(memberList);
       setAssetTypes(typeList);
       setBalances(balanceList);
+      setInstitutions(institutionList);
       setError('');
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载失败');
@@ -73,6 +79,11 @@ export function MembersPage() {
     await load();
   };
 
+  const resetPassword = async (originalPassword: string, newPassword: string) => {
+    await api.resetPassword(originalPassword, newPassword);
+    toast('密码已更新');
+  };
+
   const confirmDelete = async () => {
     if (!deleting) {
       return;
@@ -102,15 +113,44 @@ export function MembersPage() {
       .filter((balance) => balance.memberId === memberId)
       .reduce((sum, balance) => sum + balance.amount, 0);
 
+  const institutionSections: TypeSection[] = [
+    {
+      key: 'institution',
+      title: '金融机构',
+      hint: '资产所在的银行/券商',
+      types: institutions.map((institution) => ({
+        id: institution.id,
+        name: institution.name,
+        builtIn: false,
+      })),
+      onAdd: async (name) => {
+        await api.createInstitution(name);
+        setInstitutions(await api.institutions());
+      },
+      onDelete: async (id) => {
+        await api.deleteInstitution(id);
+        setInstitutions(await api.institutions());
+      },
+    },
+  ];
+
   return (
     <div className="page">
       <PageHeader
-        title="家庭成员"
         subtitle="添加成员、维护角色，并为每人设置期初余额"
         actions={
-          <button type="button" className="btn btn-primary" onClick={openCreate}>
-            添加成员
-          </button>
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setTypeManagerOpen(true)}
+            >
+              金融机构
+            </button>
+            <button type="button" className="btn btn-primary" onClick={openCreate}>
+              添加成员
+            </button>
+          </>
         }
       />
 
@@ -177,6 +217,10 @@ export function MembersPage() {
       <MemberDialog
         open={dialogOpen}
         initial={editing}
+        hasOtherOwner={members.some(
+          (member) => member.role === '本人' && member.id !== editing?.id,
+        )}
+        onResetPassword={resetPassword}
         onClose={closeDialog}
         onSubmit={saveMember}
       />
@@ -185,9 +229,18 @@ export function MembersPage() {
         open={openingMember !== null}
         member={openingMember}
         assetTypes={assetTypes}
+        institutions={institutions}
         balances={balances.filter((balance) => balance.memberId === openingMember?.id)}
         onClose={() => setOpeningMember(null)}
         onSubmit={saveOpening}
+      />
+
+      <TypeManager
+        open={typeManagerOpen}
+        sections={institutionSections}
+        onClose={() => setTypeManagerOpen(false)}
+        title="金融机构"
+        subtitle="添加银行/券商后，可在收入、支出、期初余额中选择"
       />
 
       <ConfirmDialog

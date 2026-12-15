@@ -289,6 +289,46 @@ a {
   stroke-linejoin: round;
 }
 
+.exit-toggle:hover {
+  color: var(--red);
+  border-color: rgba(255, 59, 48, 0.35);
+}
+
+.exit-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.exit-card {
+  width: min(420px, 100%);
+  padding: 32px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--panel);
+  box-shadow: var(--shadow-md);
+  text-align: center;
+}
+
+.exit-card h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.exit-card p {
+  margin: 0 0 20px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-2);
+}
+
 .content {
   max-width: 1180px;
 }
@@ -307,6 +347,14 @@ a {
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
+}
+
+.page-header.no-title {
+  align-items: center;
+}
+
+.page-header.no-title p {
+  margin: 0;
 }
 
 .page-header h2 {
@@ -512,6 +560,183 @@ a {
 
 .panel-clickable {
   cursor: pointer;
+}
+
+/* ------------------------------------------------------------------ 金融机构 */
+
+.institution-panel {
+  width: 100%;
+}
+
+.institution-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(260px, 0.85fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.institution-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.institution-row {
+  padding: 13px 15px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--panel-soft);
+}
+
+.institution-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.institution-name {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.institution-main strong {
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.institution-assets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.asset-chip {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.donut-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.donut-box {
+  position: relative;
+  width: 178px;
+  height: 178px;
+}
+
+.donut {
+  width: 100%;
+  height: 100%;
+}
+
+.donut-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.donut-center span {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.donut-center strong {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.legend {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.legend-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.legend-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.legend-percent {
+  margin-left: auto;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------ 支出类型占比 */
+
+.expense-breakdown-panel {
+  width: 100%;
+}
+
+.expense-breakdown-panel .panel-head > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.expense-donut-layout {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 28px;
+  align-items: center;
+}
+
+.expense-legend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px 22px;
+}
+
+@media (max-width: 960px) {
+  .institution-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .expense-donut-layout {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+
+  .expense-legend {
+    width: 100%;
+  }
 }
 
 .panel-head {
@@ -790,24 +1015,45 @@ a {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 
-.month-filter {
+.date-selects {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 4px;
   padding: 5px 10px;
   border-radius: 10px;
   background: var(--panel-muted);
-  font-size: 12px;
-  color: var(--text-2);
 }
 
-.month-filter select {
+.date-selects select {
   border: 0;
   background: transparent;
   color: var(--text);
   font-size: 12.5px;
   font-weight: 600;
   padding: 3px 2px;
+  cursor: pointer;
+}
+
+.sort-btn {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.sort-btn:hover {
+  color: var(--accent);
+}
+
+.sort-arrow {
+  font-size: 10px;
+  color: var(--accent);
 }
 
 .summary-chip {
@@ -1130,6 +1376,127 @@ a {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
+.field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.field-head label,
+.field-head span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.calc-toggle {
+  padding: 2px 4px;
+  font-size: 11.5px;
+}
+
+.calculator {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel-soft);
+}
+
+.calc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.calc-display {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel);
+  min-height: 58px;
+  justify-content: center;
+}
+
+.calc-expression {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.calc-result {
+  font-size: 21px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.calc-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.calc-key {
+  height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.calc-key:hover {
+  background: var(--panel-muted);
+}
+
+.calc-key.operator {
+  color: var(--accent);
+}
+
+.calc-key.action {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.calc-key.equals {
+  border-color: transparent;
+  background: var(--accent);
+  color: #fff;
+}
+
+.calc-key.equals:hover {
+  filter: brightness(1.05);
+}
+
+.calc-key.wide {
+  grid-column: span 2;
+}
+
+.calc-confirm {
+  width: 100%;
+  height: 34px;
+  margin-top: 10px;
+}
+
+.calculator .form-error {
+  margin-top: 8px;
+}
+
 .field-wide {
   grid-column: 1 / -1;
 }
@@ -1391,4 +1758,93 @@ a {
   .record-table td:nth-child(4) {
     display: none;
   }
+}
+
+/* ------------------------------------------------------------------ 登录 / 设置账号 */
+
+.auth-screen {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 40px 20px;
+}
+
+.auth-card {
+  width: min(430px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 32px 30px 28px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--panel);
+  box-shadow: var(--shadow-md);
+}
+
+.auth-brand {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+}
+
+.auth-card h1 {
+  margin: 0;
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+
+.auth-card .muted {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-2);
+}
+
+.auth-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.auth-actions .btn {
+  flex: 1;
+}
+
+/* 仅视觉隐藏滚动条，滚动功能保留 */
+html {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.password-reset {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--panel-soft);
+  border: 1px solid var(--border);
+}
+
+.password-reset-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-2);
+}
+
+.chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar,
+*::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }

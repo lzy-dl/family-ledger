@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  sanitizeAmountInput,
   validateAmount,
   validateDate,
   validateName,
   validateNote,
   validateOpeningAmount,
+  validateRecordAmount,
 } from './validation';
 
 describe('validateAmount', () => {
@@ -53,6 +55,46 @@ describe('validateOpeningAmount', () => {
   it('仍拒绝负数与三位小数', () => {
     expect(validateOpeningAmount('-0.01')).toContain('格式不正确');
     expect(validateOpeningAmount('1.234')).toContain('两位小数');
+  });
+});
+
+describe('validateRecordAmount', () => {
+  it('空值与 0 都允许（空值按 0 记录）', () => {
+    expect(validateRecordAmount('')).toBeNull();
+    expect(validateRecordAmount('   ')).toBeNull();
+    expect(validateRecordAmount('0')).toBeNull();
+    expect(validateRecordAmount('0.00')).toBeNull();
+    expect(validateRecordAmount('0.')).toBeNull();
+  });
+
+  it('负数、文字、三位小数被拒绝', () => {
+    expect(validateRecordAmount('-1')).toContain('格式不正确');
+    expect(validateRecordAmount('abc')).toContain('格式不正确');
+    expect(validateRecordAmount('1.234')).toContain('两位小数');
+  });
+
+  it('上限仍然生效', () => {
+    expect(validateRecordAmount('999999999999.99')).toBeNull();
+    expect(validateRecordAmount('1000000000000.00')).toContain('超出上限');
+  });
+});
+
+describe('sanitizeAmountInput', () => {
+  it('过滤文字、负号与多余符号', () => {
+    expect(sanitizeAmountInput('abc-12.3')).toBe('12.3');
+    expect(sanitizeAmountInput('-5')).toBe('5');
+    expect(sanitizeAmountInput('1,000')).toBe('1000');
+  });
+
+  it('只保留第一个小数点并限制两位小数', () => {
+    expect(sanitizeAmountInput('12.3456')).toBe('12.34');
+    expect(sanitizeAmountInput('12.3.4')).toBe('12.34');
+    expect(sanitizeAmountInput('..5')).toBe('0.5');
+  });
+
+  it('空字符串保持为空', () => {
+    expect(sanitizeAmountInput('')).toBe('');
+    expect(sanitizeAmountInput('abc')).toBe('');
   });
 });
 

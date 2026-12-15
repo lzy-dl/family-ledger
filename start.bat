@@ -45,10 +45,11 @@ if not exist "family-ledger.jar" (
   copy /y backend\target\family-ledger.jar family-ledger.jar >nul
 )
 
-echo [3/3] 启动家庭账本：http://localhost:8080
-echo 数据文件：%~dp0data\ledger.json
-echo 按 Ctrl+C 可停止服务。
-start "" cmd /c "ping 127.0.0.1 -n 4 >nul & start http://localhost:8080"
-java -jar family-ledger.jar --ledger.data-dir="%~dp0data"
-
-pause
+echo [3/3] 检查端口并启动家庭账本（Edge 应用窗口）...
+if not exist "launcher.ps1" (
+  echo [错误] 未找到 launcher.ps1。
+  pause
+  exit /b 1
+)
+start "" powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0launcher.ps1"
+exit /b 0

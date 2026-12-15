@@ -15,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.familyledger.dto.ExpenseRequest;
 import com.familyledger.dto.IncomeRequest;
+import com.familyledger.dto.InstitutionRequest;
 import com.familyledger.dto.MemberRequest;
 import com.familyledger.dto.OpeningBalanceRequest;
 import com.familyledger.dto.TypeRequest;
@@ -25,6 +26,7 @@ import com.familyledger.model.AssetType;
 import com.familyledger.model.ExpenseRecord;
 import com.familyledger.model.ExpenseType;
 import com.familyledger.model.IncomeRecord;
+import com.familyledger.model.Institution;
 import com.familyledger.model.LedgerData;
 import com.familyledger.model.Member;
 import com.familyledger.storage.JsonLedgerStore;
@@ -45,7 +47,7 @@ class LedgerServiceTest {
     }
 
     private Member newMember(String name) {
-        return service.addMember(new MemberRequest(name, "本人"));
+        return service.addMember(new MemberRequest(name, "其他"));
     }
 
     private IncomeRecord newIncome(Member member, String assetTypeId, String amount, String date) {
@@ -57,6 +59,10 @@ class LedgerServiceTest {
                                      String amount, String date) {
         return service.addExpense(new ExpenseRequest(member.id(), expenseTypeId, assetTypeId,
                 new BigDecimal(amount), LocalDate.parse(date), null));
+    }
+
+    private Institution newInstitution(String name) {
+        return service.addInstitution(new InstitutionRequest(name));
     }
 
     // ------------------------------------------------------------------ 初始化
@@ -162,10 +168,122 @@ class LedgerServiceTest {
     }
 
     @Test
+    @DisplayName("“本人”全局唯一：第二人新增或编辑为“本人”均被拒绝")
+    void onlyOneOwnerRole() {
+        Member owner = newMember("成员A");
+        service.updateMember(owner.id(), new MemberRequest("成员A", "本人"));
+
+        assertThatThrownBy(() -> service.addMember(new MemberRequest("成员B", "本人")))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("已有一位本人");
+
+        Member other = newMember("成员C");
+        assertThatThrownBy(() -> service.updateMember(other.id(), new MemberRequest("成员C", "本人")))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("已有一位本人");
+    }
+
+    @Test
+    @DisplayName("原本人改掉角色或删除后，可重新指定“本人”")
+    void ownerRoleFreed() {
+        Member owner = newMember("成员A");
+        service.updateMember(owner.id(), new MemberRequest("成员A", "本人"));
+        Member other = newMember("成员B");
+
+        service.updateMember(owner.id(), new MemberRequest("成员A", "配偶"));
+        Member promoted = service.updateMember(other.id(), new MemberRequest("成员B", "本人"));
+        assertThat(promoted.role()).isEqualTo("本人");
+
+        service.deleteMember(promoted.id());
+        Member third = newMember("成员C");
+        assertThat(service.updateMember(third.id(), new MemberRequest("成员C", "本人")).role())
+                .isEqualTo("本人");
+    }
+
+    @Test
     @DisplayName("删除不存在的成员返回 404")
     void deleteMissingMember() {
         assertThatThrownBy(() -> service.deleteMember("m-missing"))
                 .isInstanceOf(NotFoundException.class);
+    }
+
+    // ------------------------------------------------------------------ 金融机构
+
+    @Test
+    @DisplayName("金融机构：新增去空格、重名 409、空白/NULL 400")
+    void institutionValidation() {
+        Institution bank = service.addInstitution(new InstitutionRequest("  招商银行  "));
+
+        assertThat(bank.id()).startsWith("inst-");
+        assertThat(bank.name()).isEqualTo("招商银行");
+        assertThat(bank.order()).isEqualTo(1);
+        assertThat(service.institutions()).containsExactly(bank);
+        assertThatThrownBy(() -> service.addInstitution(new InstitutionRequest("招商银行")))
+                .isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> service.addInstitution(new InstitutionRequest("   ")))
+                .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.addInstitution(null))
+                .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.deleteInstitution("inst-missing"))
+                .isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("金融机构：未使用可删除，被收入/期初引用时 409")
+    void institutionDeleteRules() {
+        Member member = newMember("成员A");
+        Institution unused = newInstitution("待删除银行");
+        service.deleteInstitution(unused.id());
+        assertThat(service.institutions()).isEmpty();
+
+        Institution bank = newInstitution("招商银行");
+        service.addIncome(new IncomeRequest(member.id(), bank.id(), "at-fixed",
+                new BigDecimal("100.00"), LocalDate.of(2026, 12, 1), null));
+        assertThatThrownBy(() -> service.deleteInstitution(bank.id()))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("已有记录");
+
+        Institution openingBank = newInstitution("期初银行");
+        service.setOpeningBalance(new OpeningBalanceRequest(member.id(), openingBank.id(),
+                "at-fixed", new BigDecimal("100.00")));
+        assertThatThrownBy(() -> service.deleteInstitution(openingBank.id()))
+                .isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    @DisplayName("收入、支出、期初余额都能关联金融机构；未知机构 404")
+    void recordsLinkInstitution() {
+        Member member = newMember("成员A");
+        Institution bank = newInstitution("招商银行");
+
+        IncomeRecord income = service.addIncome(new IncomeRequest(member.id(), bank.id(), "at-fixed",
+                new BigDecimal("100.00"), LocalDate.of(2026, 12, 1), null));
+        assertThat(income.institutionId()).isEqualTo(bank.id());
+
+        ExpenseRecord expense = service.addExpense(new ExpenseRequest(member.id(), bank.id(),
+                "et-food", "at-demand", new BigDecimal("20.00"), LocalDate.of(2026, 12, 2), null));
+        assertThat(expense.institutionId()).isEqualTo(bank.id());
+
+        service.setOpeningBalance(new OpeningBalanceRequest(member.id(), bank.id(),
+                "at-fixed", new BigDecimal("500.00")));
+        service.setOpeningBalance(new OpeningBalanceRequest(member.id(), bank.id(),
+                "at-fixed", new BigDecimal("600.00")));
+        assertThat(service.openingBalances(member.id())).hasSize(1);
+        assertThat(service.openingBalances(member.id()).get(0).institutionId()).isEqualTo(bank.id());
+
+        assertThatThrownBy(() -> service.addIncome(new IncomeRequest(member.id(), "inst-missing",
+                "at-fixed", new BigDecimal("1.00"), LocalDate.of(2026, 12, 1), null)))
+                .isInstanceOf(NotFoundException.class).hasMessageContaining("金融机构不存在");
+    }
+
+    @Test
+    @DisplayName("金融机构数量边界：第 50 个成功，第 51 个失败")
+    void institutionLimitBoundary() {
+        for (int i = 1; i <= 50; i++) {
+            newInstitution("机构" + i);
+        }
+        assertThat(service.institutions()).hasSize(50);
+        assertThatThrownBy(() -> newInstitution("机构51"))
+                .isInstanceOf(BadRequestException.class).hasMessageContaining("上限");
     }
 
     // ------------------------------------------------------------------ 资产类型
@@ -298,12 +416,12 @@ class LedgerServiceTest {
     }
 
     @Test
-    @DisplayName("收入金额边界：0、负数、三位小数、超上限被拒绝；上限值本身通过")
+    @DisplayName("收入金额边界：0 允许；负数、三位小数、超上限被拒绝；上限值本身通过")
     void addIncomeAmountBoundaries() {
         Member zhang = newMember("成员A");
 
-        assertThatThrownBy(() -> newIncome(zhang, "at-fixed", "0", "2026-12-01"))
-                .isInstanceOf(BadRequestException.class).hasMessageContaining("必须大于 0");
+        IncomeRecord zero = newIncome(zhang, "at-fixed", "0", "2026-12-01");
+        assertThat(zero.amount()).isEqualByComparingTo("0.00");
         assertThatThrownBy(() -> newIncome(zhang, "at-fixed", "-0.01", "2026-12-01"))
                 .isInstanceOf(BadRequestException.class).hasMessageContaining("不能为负数");
         assertThatThrownBy(() -> newIncome(zhang, "at-fixed", "1.234", "2026-12-01"))
@@ -462,12 +580,12 @@ class LedgerServiceTest {
     }
 
     @Test
-    @DisplayName("支出金额边界：0、负数、三位小数、超上限被拒绝")
+    @DisplayName("支出金额边界：0 允许；负数、三位小数、超上限被拒绝")
     void addExpenseAmountBoundaries() {
         Member zhang = newMember("成员A");
 
-        assertThatThrownBy(() -> newExpense(zhang, "et-food", "at-demand", "0", "2026-12-01"))
-                .isInstanceOf(BadRequestException.class).hasMessageContaining("必须大于 0");
+        ExpenseRecord zero = newExpense(zhang, "et-food", "at-demand", "0", "2026-12-01");
+        assertThat(zero.amount()).isEqualByComparingTo("0.00");
         assertThatThrownBy(() -> newExpense(zhang, "et-food", "at-demand", "-1.00", "2026-12-01"))
                 .isInstanceOf(BadRequestException.class).hasMessageContaining("不能为负数");
         assertThatThrownBy(() -> newExpense(zhang, "et-food", "at-demand", "1.234", "2026-12-01"))

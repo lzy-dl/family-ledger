@@ -1,16 +1,21 @@
 import type {
   AssetType,
+  AuthStatus,
+  ExpenseBreakdown,
   ExpenseInput,
   ExpenseRecord,
   ExpenseType,
   HomeSummary,
   IncomeInput,
   IncomeRecord,
+  Institution,
+  LoginResult,
   Member,
   MemberInput,
   OpeningBalance,
   OpeningBalanceInput,
 } from '../types';
+import { UNAUTHORIZED_EVENT, clearToken, loadToken } from './auth';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -23,11 +28,17 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = loadToken();
+  const headers = new Headers(init.headers ?? {});
+  headers.set('Content-Type', 'application/json');
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
       ...init,
-      headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
+      headers,
     });
   } catch {
     throw new ApiError('无法连接后端服务，请确认 8080 端口已启动', 0);
@@ -47,6 +58,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
   }
 
+  if (response.status === 401 && path !== '/auth/login') {
+    clearToken();
+    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  }
+
   if (!response.ok) {
     const message =
       (body as { message?: string } | null)?.message ?? `请求失败（${response.status}）`;
@@ -64,8 +80,23 @@ function withBody(method: string, body?: unknown): RequestInit {
 }
 
 export const api = {
+  authStatus: () => request<AuthStatus>('/auth/status'),
+  login: (username: string, password: string) =>
+    request<LoginResult>('/auth/login', withBody('POST', { username, password })),
+  setup: (username: string, newPassword: string) =>
+    request<AuthStatus>('/auth/setup', withBody('POST', { username, newPassword })),
+  resetPassword: (originalPassword: string, newPassword: string) =>
+    request<AuthStatus>(
+      '/auth/password/reset',
+      withBody('POST', { originalPassword, newPassword }),
+    ),
+
   summary: (month?: string) =>
     request<HomeSummary>(`/home/summary${month ? `?month=${encodeURIComponent(month)}` : ''}`),
+  expenseBreakdown: (period: string, date?: string) =>
+    request<ExpenseBreakdown>(
+      `/home/expense-breakdown?period=${encodeURIComponent(period)}${date ? `&date=${encodeURIComponent(date)}` : ''}`,
+    ),
 
   members: () => request<Member[]>('/members'),
   createMember: (input: MemberInput) => request<Member>('/members', withBody('POST', input)),
@@ -79,6 +110,12 @@ export const api = {
     request<AssetType>('/asset-types', withBody('POST', { name })),
   deleteAssetType: (id: string) =>
     request<void>(`/asset-types/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  institutions: () => request<Institution[]>('/institutions'),
+  createInstitution: (name: string) =>
+    request<Institution>('/institutions', withBody('POST', { name })),
+  deleteInstitution: (id: string) =>
+    request<void>(`/institutions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   expenseTypes: () => request<ExpenseType[]>('/expense-types'),
   createExpenseType: (name: string) =>
@@ -119,4 +156,7 @@ export const api = {
     ),
   saveOpeningBalance: (input: OpeningBalanceInput) =>
     request<OpeningBalance>('/opening-balances', withBody('PUT', input)),
+
+  /** 仅本机可用：停止后端服务。 */
+  exitApp: () => request<{ status: string }>('/system/exit', { method: 'POST' }),
 };

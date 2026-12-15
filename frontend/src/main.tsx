@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { App } from './App';
-import { Layout } from './components/Layout';
+import { AuthProvider } from './components/AuthProvider';
 import { ToastProvider } from './components/ui';
 import './styles.css';
 
@@ -16,9 +16,9 @@ createRoot(container).render(
   <StrictMode>
     <BrowserRouter>
       <ToastProvider>
-        <Layout>
+        <AuthProvider>
           <App />
-        </Layout>
+        </AuthProvider>
       </ToastProvider>
     </BrowserRouter>
   </StrictMode>,

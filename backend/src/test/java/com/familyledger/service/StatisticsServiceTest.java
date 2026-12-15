@@ -14,13 +14,16 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.familyledger.dto.AssetCard;
+import com.familyledger.dto.ExpenseBreakdown;
 import com.familyledger.dto.ExpenseCategoryAmount;
 import com.familyledger.dto.HomeSummary;
+import com.familyledger.dto.InstitutionAssetSummary;
 import com.familyledger.error.BadRequestException;
 import com.familyledger.model.AssetType;
 import com.familyledger.model.ExpenseRecord;
 import com.familyledger.model.ExpenseType;
 import com.familyledger.model.IncomeRecord;
+import com.familyledger.model.Institution;
 import com.familyledger.model.LedgerData;
 import com.familyledger.model.Member;
 import com.familyledger.model.OpeningBalance;
@@ -255,6 +258,86 @@ class StatisticsServiceTest {
 
         assertThat(summary.monthlyExpense()).isEqualByComparingTo("30.00");
         assertThat(summary.expenseByType()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("金融机构：按机构汇总资产，NULL/未知机构归未分配，机构合计=总资产")
+    void institutionBreakdown() {
+        Institution bank = new Institution("inst-bank", "招商银行", 1);
+        Institution broker = new Institution("inst-broker", "券商", 2);
+        LedgerData data = new LedgerData(
+                List.of(new Member("m-1", "成员A", "本人")),
+                List.of(bank, broker),
+                List.of(DEMAND, FIXED, WEALTH),
+                List.of(FOOD),
+                List.of(
+                        new IncomeRecord("in-1", "m-1", "inst-bank", "at-fixed",
+                                new BigDecimal("1000.00"), LocalDate.of(2026, 12, 1), null),
+                        new IncomeRecord("in-2", "m-1", null, "at-demand",
+                                new BigDecimal("200.00"), LocalDate.of(2026, 12, 1), null),
+                        new IncomeRecord("in-3", "m-1", "inst-unknown", "at-demand",
+                                new BigDecimal("50.00"), LocalDate.of(2026, 12, 1), null)),
+                List.of(new ExpenseRecord("ex-1", "m-1", "inst-bank", "et-food", "at-demand",
+                        new BigDecimal("100.00"), LocalDate.of(2026, 12, 2), null)),
+                List.of(
+                        new OpeningBalance("m-1", "inst-bank", "at-fixed", new BigDecimal("5000.00")),
+                        new OpeningBalance("m-1", null, "at-demand", new BigDecimal("300.00"))));
+
+        HomeSummary summary = statistics.summary(data, null);
+
+        assertThat(summary.institutions()).extracting(InstitutionAssetSummary::name)
+                .containsExactly("招商银行", "券商", "未分配");
+        assertThat(summary.institutions().get(0).total()).isEqualByComparingTo("5900.00");
+        assertThat(summary.institutions().get(0).assets())
+                .extracting(AssetCard::name, AssetCard::amount)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("定期", new BigDecimal("6000.00")),
+                        org.assertj.core.groups.Tuple.tuple("活期", new BigDecimal("-100.00")),
+                        org.assertj.core.groups.Tuple.tuple("理财产品", new BigDecimal("0.00")));
+        assertThat(summary.institutions().get(1).total()).isEqualByComparingTo("0.00");
+        assertThat(summary.institutions().get(2).total()).isEqualByComparingTo("550.00");
+
+        BigDecimal institutionTotal = summary.institutions().stream()
+                .map(InstitutionAssetSummary::total)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        assertThat(institutionTotal).isEqualByComparingTo(summary.totalAssets());
+    }
+
+    @Test
+    @DisplayName("支出占比：年/月/日区间、类型排序与参数校验")
+    void expenseBreakdownByPeriod() {
+        LedgerData data = base().withExpenses(List.of(
+                expense("et-food", "at-demand", "30.00", LocalDate.of(2026, 12, 1)),
+                expense("et-transport", "at-demand", "10.00", LocalDate.of(2026, 12, 15)),
+                expense("et-food", "at-demand", "100.00", LocalDate.of(2026, 11, 30))));
+
+        ExpenseBreakdown day = statistics.expenseBreakdown(data, "day", null);
+        assertThat(day.label()).isEqualTo("2026年12月15日");
+        assertThat(day.total()).isEqualByComparingTo("10.00");
+        assertThat(day.categories()).extracting(ExpenseCategoryAmount::name)
+                .containsExactly("交通出行");
+
+        ExpenseBreakdown customDay = statistics.expenseBreakdown(data, "day", "2026-12-01");
+        assertThat(customDay.total()).isEqualByComparingTo("30.00");
+
+        ExpenseBreakdown month = statistics.expenseBreakdown(data, "month", null);
+        assertThat(month.label()).isEqualTo("2026年12月");
+        assertThat(month.total()).isEqualByComparingTo("40.00");
+        assertThat(month.categories()).extracting(ExpenseCategoryAmount::name)
+                .containsExactly("日常吃饭", "交通出行");
+        assertThat(month.categories().get(0).amount()).isEqualByComparingTo("30.00");
+
+        ExpenseBreakdown year = statistics.expenseBreakdown(data, "year", null);
+        assertThat(year.label()).isEqualTo("2026年");
+        assertThat(year.start()).isEqualTo("2026-01-01");
+        assertThat(year.end()).isEqualTo("2026-12-15");
+        assertThat(year.total()).isEqualByComparingTo("140.00");
+        assertThat(year.categories().get(0).amount()).isEqualByComparingTo("130.00");
+
+        assertThatThrownBy(() -> statistics.expenseBreakdown(data, "week", null))
+                .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> statistics.expenseBreakdown(data, "day", "2026-13-40"))
+                .isInstanceOf(BadRequestException.class);
     }
 
     @Test

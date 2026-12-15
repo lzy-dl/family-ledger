@@ -11,6 +11,7 @@ target/
 node_modules/
 dist/
 coverage/
+logs/
 *.log
 
 # ---- 系统文件 ----

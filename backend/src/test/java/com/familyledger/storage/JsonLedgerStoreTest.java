@@ -20,6 +20,7 @@ import com.familyledger.model.AssetType;
 import com.familyledger.model.ExpenseRecord;
 import com.familyledger.model.ExpenseType;
 import com.familyledger.model.IncomeRecord;
+import com.familyledger.model.Institution;
 import com.familyledger.model.LedgerData;
 import com.familyledger.model.Member;
 import com.familyledger.model.OpeningBalance;
@@ -188,5 +189,49 @@ class JsonLedgerStoreTest {
         store.save(data);
 
         assertThat(store.load().members().get(0).name()).isEqualTo("妈妈👩");
+    }
+
+    @Test
+    @DisplayName("金融机构与记录/期初的 institutionId 可完整往返")
+    void institutionRoundTrip() {
+        LedgerData data = new LedgerData(
+                List.of(new Member("m-1", "成员A", "本人")),
+                List.of(new Institution("inst-1", "招商银行", 1)),
+                List.of(new AssetType("at-fixed", "定期", true, 1)),
+                List.of(),
+                List.of(new IncomeRecord("in-1", "m-1", "inst-1", "at-fixed",
+                        new BigDecimal("100.00"), LocalDate.of(2026, 12, 1), "工资")),
+                List.of(),
+                List.of(new OpeningBalance("m-1", "inst-1", "at-fixed", new BigDecimal("500.00"))));
+
+        store.save(data);
+
+        LedgerData loaded = store.load();
+        assertThat(loaded).isEqualTo(data);
+        assertThat(loaded.institutions().get(0).name()).isEqualTo("招商银行");
+        assertThat(loaded.incomes().get(0).institutionId()).isEqualTo("inst-1");
+        assertThat(loaded.openingBalances().get(0).institutionId()).isEqualTo("inst-1");
+    }
+
+    @Test
+    @DisplayName("旧数据没有 institutions / institutionId 时按未分配加载")
+    void legacyDataWithoutInstitutionsLoads() throws IOException {
+        Files.writeString(store.getDataFile().toPath(), """
+                {
+                  "members": [{"id":"m-1","name":"成员A","role":"本人"}],
+                  "assetTypes": [{"id":"at-fixed","name":"定期","builtIn":true,"order":1}],
+                  "expenseTypes": [],
+                  "incomes": [{"id":"in-1","memberId":"m-1","assetTypeId":"at-fixed",
+                               "amount":100.00,"date":"2026-12-01","note":""}],
+                  "expenses": [],
+                  "openingBalances": []
+                }
+                """, StandardCharsets.UTF_8);
+
+        LedgerData loaded = store.load();
+
+        assertThat(loaded.institutions()).isEmpty();
+        assertThat(loaded.incomes()).hasSize(1);
+        assertThat(loaded.incomes().get(0).institutionId()).isNull();
     }
 }

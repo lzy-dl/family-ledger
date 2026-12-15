@@ -1,19 +1,20 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { MemberTabs, MonthFilter } from '../components/filters';
+import { DateSelects, MemberTabs } from '../components/filters';
 import { RecordDialog, TypeManager } from '../components/forms';
 import type { TypeSection } from '../components/forms';
 import { RecordTable } from '../components/RecordTable';
 import type { RecordRow } from '../components/RecordTable';
 import { ConfirmDialog, EmptyState, PageHeader, useToast } from '../components/ui';
 import { api } from '../lib/api';
-import { collectMonths, currentMonth, formatCurrency, monthOf } from '../lib/format';
+import { formatCurrency, todayISO } from '../lib/format';
 import type {
   AssetType,
   ExpenseInput,
   ExpenseRecord,
   ExpenseType,
   IncomeInput,
+  Institution,
   Member,
 } from '../types';
 
@@ -21,9 +22,10 @@ export function ExpensesPage() {
   const [members, setMembers] = useState<Member[]>([]);
   const [assetTypes, setAssetTypes] = useState<AssetType[]>([]);
   const [expenseTypes, setExpenseTypes] = useState<ExpenseType[]>([]);
+  const [institutions, setInstitutions] = useState<Institution[]>([]);
   const [activeMemberId, setActiveMemberId] = useState('');
   const [records, setRecords] = useState<ExpenseRecord[]>([]);
-  const [month, setMonth] = useState('');
+  const [date, setDate] = useState(todayISO);
   const [loading, setLoading] = useState(true);
   const [recordsLoading, setRecordsLoading] = useState(false);
   const [error, setError] = useState('');
@@ -37,14 +39,16 @@ export function ExpensesPage() {
 
   const loadBase = async () => {
     try {
-      const [memberList, assetTypeList, expenseTypeList] = await Promise.all([
+      const [memberList, assetTypeList, expenseTypeList, institutionList] = await Promise.all([
         api.members(),
         api.assetTypes(),
         api.expenseTypes(),
+        api.institutions(),
       ]);
       setMembers(memberList);
       setAssetTypes(assetTypeList);
       setExpenseTypes(expenseTypeList);
+      setInstitutions(institutionList);
       setActiveMemberId((prev) =>
         prev && memberList.some((member) => member.id === prev) ? prev : (memberList[0]?.id ?? ''),
       );
@@ -127,6 +131,24 @@ export function ExpensesPage() {
 
   const typeSections: TypeSection[] = [
     {
+      key: 'institution',
+      title: '金融机构',
+      hint: '资产所在的银行/券商',
+      types: institutions.map((institution) => ({
+        id: institution.id,
+        name: institution.name,
+        builtIn: false,
+      })),
+      onAdd: async (name) => {
+        await api.createInstitution(name);
+        setInstitutions(await api.institutions());
+      },
+      onDelete: async (id) => {
+        await api.deleteInstitution(id);
+        setInstitutions(await api.institutions());
+      },
+    },
+    {
       key: 'asset',
       title: '资产类型',
       hint: '收入与支出扣减共用',
@@ -156,20 +178,19 @@ export function ExpensesPage() {
     },
   ];
 
-  const months = collectMonths(records.map((record) => record.date));
-  if (!months.includes(currentMonth())) {
-    months.unshift(currentMonth());
-  }
-
-  const visible = month ? records.filter((record) => monthOf(record.date) === month) : records;
+  const rangeStart = `${date.slice(0, 7)}-01`;
+  const visible = records.filter(
+    (record) => record.date >= rangeStart && record.date <= date,
+  );
   const total = visible.reduce((sum, record) => sum + record.amount, 0);
   const expenseNames = new Map(expenseTypes.map((type) => [type.id, type.name]));
   const assetNames = new Map(assetTypes.map((type) => [type.id, type.name]));
+  const institutionNames = new Map(institutions.map((item) => [item.id, item.name]));
   const rows: RecordRow[] = visible.map((record) => ({
     id: record.id,
     date: record.date,
     label: expenseNames.get(record.expenseTypeId) ?? '未知类型',
-    sub: `扣减：${assetNames.get(record.assetTypeId) ?? '未知资产'}`,
+    sub: `机构：${record.institutionId ? institutionNames.get(record.institutionId) ?? '未知机构' : '未分配'} · 扣减：${assetNames.get(record.assetTypeId) ?? '未知资产'}`,
     amount: record.amount,
     note: record.note,
   }));
@@ -177,7 +198,6 @@ export function ExpensesPage() {
   return (
     <div className="page">
       <PageHeader
-        title="支出出处"
         subtitle="记录支出并从对应资产类型扣减，柱状图实时更新"
         actions={
           <>
@@ -221,13 +241,16 @@ export function ExpensesPage() {
             <MemberTabs
               members={members}
               activeId={activeMemberId}
-              onChange={(id) => {
-                setMonth('');
-                setActiveMemberId(id);
-              }}
+              onChange={setActiveMemberId}
             />
             <div className="list-tools">
-              <MonthFilter value={month} months={months} onChange={setMonth} />
+              <DateSelects
+                value={date}
+                onChange={setDate}
+                mode="range"
+                currentMonthMaxDay={Number(todayISO().slice(8, 10))}
+                label="筛选日期"
+              />
               <span className="summary-chip">
                 合计 <strong>{formatCurrency(total)}</strong>
               </span>
@@ -249,7 +272,7 @@ export function ExpensesPage() {
                 onDelete={(id) => {
                   setDeleting(records.find((item) => item.id === id) ?? null);
                 }}
-                emptyTitle={month ? '该月份没有支出记录' : '这位成员还没有支出记录'}
+                emptyTitle={records.length === 0 ? '这位成员还没有支出记录' : '该时间段没有支出记录'}
                 emptyDescription="点击右上角「记一笔支出」开始记录。"
                 emptyAction={
                   <button type="button" className="btn btn-primary" onClick={openCreate}>
@@ -268,6 +291,7 @@ export function ExpensesPage() {
         members={members}
         assetTypes={assetTypes}
         expenseTypes={expenseTypes}
+        institutions={institutions}
         initial={editing}
         defaultMemberId={activeMemberId}
         onClose={() => {

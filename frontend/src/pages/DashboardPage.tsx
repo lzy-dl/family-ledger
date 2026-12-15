@@ -2,15 +2,21 @@ import { useCallback, useEffect, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ExpenseBars, MonthCompare } from '../components/charts';
+import { ExpenseBreakdownPanel } from '../components/ExpenseBreakdownPanel';
+import { InstitutionPanel } from '../components/InstitutionPanel';
 import { PageHeader } from '../components/ui';
 import { api } from '../lib/api';
-import { formatCurrency, formatMonthLabel } from '../lib/format';
-import type { HomeSummary } from '../types';
+import { formatCurrency, formatMonthLabel, previousDayISO } from '../lib/format';
+import type { ExpenseBreakdown, HomeSummary } from '../types';
 
 export function DashboardPage() {
   const [summary, setSummary] = useState<HomeSummary | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [anchorDate, setAnchorDate] = useState(previousDayISO);
+  const [breakdown, setBreakdown] = useState<ExpenseBreakdown | null>(null);
+  const [breakdownLoading, setBreakdownLoading] = useState(true);
+  const [breakdownError, setBreakdownError] = useState('');
   const navigate = useNavigate();
 
   const load = useCallback(() => {
@@ -26,6 +32,32 @@ export function DashboardPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    let active = true;
+    setBreakdownLoading(true);
+    setBreakdownError('');
+    api
+      .expenseBreakdown('year', anchorDate)
+      .then((data) => {
+        if (active) {
+          setBreakdown(data);
+        }
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setBreakdownError(err instanceof Error ? err.message : '支出统计失败');
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setBreakdownLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [anchorDate]);
 
   const activate = (event: KeyboardEvent, to: string) => {
     if (event.key === 'Enter' || event.key === ' ') {
@@ -132,6 +164,16 @@ export function DashboardPage() {
           <ExpenseBars items={summary.expenseByType} />
         </section>
       </div>
+
+      <InstitutionPanel items={summary.institutions} totalAssets={summary.totalAssets} />
+
+      <ExpenseBreakdownPanel
+        breakdown={breakdown}
+        anchorDate={anchorDate}
+        loading={breakdownLoading}
+        error={breakdownError}
+        onAnchorChange={setAnchorDate}
+      />
     </div>
   );
 }

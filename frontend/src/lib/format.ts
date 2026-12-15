@@ -48,6 +48,25 @@ export function todayISO(): string {
   return toISODate(new Date());
 }
 
+/** 相对 `from` 偏移 days 天（本地时区），返回 yyyy-MM-dd。 */
+export function addDaysISO(days: number, from = new Date()): string {
+  return toISODate(new Date(from.getFullYear(), from.getMonth(), from.getDate() + days));
+}
+
+/** 系统日期的前一天（主页支出占比的默认基准日）。 */
+export function previousDayISO(): string {
+  return addDaysISO(-1);
+}
+
+/** 2026-12-01 → 2026年12月1日。 */
+export function formatFullDate(date: string): string {
+  const [year, month, day] = date.split('-');
+  if (!year || !month || !day) {
+    return date;
+  }
+  return `${year}年${Number(month)}月${Number(day)}日`;
+}
+
 export function currentMonth(): string {
   return monthOf(todayISO());
 }

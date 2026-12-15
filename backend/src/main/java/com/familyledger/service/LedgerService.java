@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 
 import com.familyledger.dto.ExpenseRequest;
 import com.familyledger.dto.IncomeRequest;
+import com.familyledger.dto.InstitutionRequest;
 import com.familyledger.dto.MemberRequest;
 import com.familyledger.dto.OpeningBalanceRequest;
 import com.familyledger.dto.TypeRequest;
@@ -23,6 +24,7 @@ import com.familyledger.model.AssetType;
 import com.familyledger.model.ExpenseRecord;
 import com.familyledger.model.ExpenseType;
 import com.familyledger.model.IncomeRecord;
+import com.familyledger.model.Institution;
 import com.familyledger.model.LedgerData;
 import com.familyledger.model.Member;
 import com.familyledger.model.OpeningBalance;
@@ -63,6 +65,12 @@ public class LedgerService {
     public List<AssetType> assetTypes() {
         synchronized (lock) {
             return sortedAssetTypes(current());
+        }
+    }
+
+    public List<Institution> institutions() {
+        synchronized (lock) {
+            return sortedInstitutions(current());
         }
     }
 
@@ -141,6 +149,7 @@ public class LedgerService {
             String name = Validators.text(request == null ? null : request.name(), "成员名称");
             String role = Validators.text(request == null ? null : request.role(), "成员角色");
             ensureUniqueMemberName(data, name, null);
+            ensureSingleOwner(data, role, null);
             Member member = new Member(newId("m"), name, role);
             commit(data.withMembers(append(data.members(), member)));
             return member;
@@ -157,6 +166,7 @@ public class LedgerService {
             String name = Validators.text(request == null ? null : request.name(), "成员名称");
             String role = Validators.text(request == null ? null : request.role(), "成员角色");
             ensureUniqueMemberName(data, name, id);
+            ensureSingleOwner(data, role, id);
             Member updated = new Member(existing.id(), name, role);
             List<Member> members = data.members().stream()
                     .map(m -> Objects.equals(m.id(), id) ? updated : m)
@@ -178,6 +188,41 @@ public class LedgerService {
                     data.incomes().stream().filter(r -> !Objects.equals(r.memberId(), id)).toList(),
                     data.expenses().stream().filter(r -> !Objects.equals(r.memberId(), id)).toList(),
                     data.openingBalances().stream().filter(b -> !Objects.equals(b.memberId(), id)).toList()));
+        }
+    }
+
+    // ------------------------------------------------------------------ 金融机构
+
+    public Institution addInstitution(InstitutionRequest request) {
+        synchronized (lock) {
+            if (request == null) {
+                throw new BadRequestException("请求内容不能为空");
+            }
+            LedgerData data = current();
+            String name = Validators.text(request.name(), "金融机构名称");
+            if (data.institutions().size() >= MAX_TYPES) {
+                throw new BadRequestException("金融机构数量已达上限 " + MAX_TYPES + " 个");
+            }
+            ensureUniqueTypeName(data.institutions().stream().map(Institution::name).toList(), name);
+            int order = data.institutions().stream().mapToInt(Institution::order).max().orElse(0) + 1;
+            Institution institution = new Institution(newId("inst"), name, order);
+            commit(data.withInstitutions(append(data.institutions(), institution)));
+            return institution;
+        }
+    }
+
+    public void deleteInstitution(String id) {
+        synchronized (lock) {
+            LedgerData data = current();
+            Institution institution = findInstitution(data, id);
+            boolean inUse = data.incomes().stream().anyMatch(r -> Objects.equals(r.institutionId(), id))
+                    || data.expenses().stream().anyMatch(r -> Objects.equals(r.institutionId(), id))
+                    || data.openingBalances().stream().anyMatch(b -> Objects.equals(b.institutionId(), id));
+            if (inUse) {
+                throw new ConflictException("该金融机构已有记录，不能删除：" + institution.name());
+            }
+            commit(data.withInstitutions(
+                    data.institutions().stream().filter(t -> !Objects.equals(t.id(), id)).toList()));
         }
     }
 
@@ -323,7 +368,7 @@ public class LedgerService {
 
     // ------------------------------------------------------------------ 期初余额
 
-    /** 同一成员 + 同一资产类型只保留一条期初余额，重复设置会覆盖。 */
+    /** 同一成员 + 同一金融机构 + 同一资产类型只保留一条期初余额，重复设置会覆盖。 */
     public OpeningBalance setOpeningBalance(OpeningBalanceRequest request) {
         synchronized (lock) {
             if (request == null) {
@@ -332,13 +377,19 @@ public class LedgerService {
             LedgerData data = current();
             String memberId = Validators.reference(request.memberId(), "家庭成员");
             requireMember(data, memberId);
+            String institutionId = Validators.optionalReference(request.institutionId());
+            if (institutionId != null) {
+                requireInstitution(data, institutionId);
+            }
             String assetTypeId = Validators.reference(request.assetTypeId(), "资产类型");
             requireAssetType(data, assetTypeId);
             BigDecimal amount = Validators.amount(request.amount(), "期初余额", false);
 
             List<OpeningBalance> balances = new ArrayList<>(data.openingBalances());
-            balances.removeIf(b -> memberId.equals(b.memberId()) && assetTypeId.equals(b.assetTypeId()));
-            OpeningBalance balance = new OpeningBalance(memberId, assetTypeId, amount);
+            balances.removeIf(b -> memberId.equals(b.memberId())
+                    && Objects.equals(institutionId, b.institutionId())
+                    && assetTypeId.equals(b.assetTypeId()));
+            OpeningBalance balance = new OpeningBalance(memberId, institutionId, assetTypeId, amount);
             balances.add(balance);
             commit(data.withOpeningBalances(List.copyOf(balances)));
             return balance;
@@ -378,12 +429,16 @@ public class LedgerService {
         }
         String memberId = Validators.reference(request.memberId(), "家庭成员");
         requireMember(data, memberId);
+        String institutionId = Validators.optionalReference(request.institutionId());
+        if (institutionId != null) {
+            requireInstitution(data, institutionId);
+        }
         String assetTypeId = Validators.reference(request.assetTypeId(), "资产类型");
         requireAssetType(data, assetTypeId);
-        BigDecimal amount = Validators.amount(request.amount(), "收入金额", true);
+        BigDecimal amount = Validators.amount(request.amount(), "收入金额", false);
         LocalDate date = Validators.date(request.date(), "记录日期");
         String note = Validators.note(request.note());
-        return new IncomeRecord(id, memberId, assetTypeId, amount, date, note);
+        return new IncomeRecord(id, memberId, institutionId, assetTypeId, amount, date, note);
     }
 
     private ExpenseRecord buildExpense(LedgerData data, ExpenseRequest request, String id) {
@@ -392,14 +447,18 @@ public class LedgerService {
         }
         String memberId = Validators.reference(request.memberId(), "家庭成员");
         requireMember(data, memberId);
+        String institutionId = Validators.optionalReference(request.institutionId());
+        if (institutionId != null) {
+            requireInstitution(data, institutionId);
+        }
         String expenseTypeId = Validators.reference(request.expenseTypeId(), "支出类型");
         requireExpenseType(data, expenseTypeId);
         String assetTypeId = Validators.reference(request.assetTypeId(), "扣减资产类型");
         requireAssetType(data, assetTypeId);
-        BigDecimal amount = Validators.amount(request.amount(), "支出金额", true);
+        BigDecimal amount = Validators.amount(request.amount(), "支出金额", false);
         LocalDate date = Validators.date(request.date(), "记录日期");
         String note = Validators.note(request.note());
-        return new ExpenseRecord(id, memberId, expenseTypeId, assetTypeId, amount, date, note);
+        return new ExpenseRecord(id, memberId, institutionId, expenseTypeId, assetTypeId, amount, date, note);
     }
 
     private static String normalizeFilter(String value) {
@@ -445,6 +504,17 @@ public class LedgerService {
         findAssetType(data, id);
     }
 
+    private static Institution findInstitution(LedgerData data, String id) {
+        return data.institutions().stream()
+                .filter(t -> Objects.equals(t.id(), id))
+                .findFirst()
+                .orElseThrow(() -> new NotFoundException("金融机构不存在：" + id));
+    }
+
+    private static void requireInstitution(LedgerData data, String id) {
+        findInstitution(data, id);
+    }
+
     private static ExpenseType findExpenseType(LedgerData data, String id) {
         return data.expenseTypes().stream()
                 .filter(t -> Objects.equals(t.id(), id))
@@ -479,6 +549,20 @@ public class LedgerService {
         }
     }
 
+    /** 角色“本人”全局只能有一位；excludeId 用于编辑时排除自己。 */
+    private static void ensureSingleOwner(LedgerData data, String role, String excludeId) {
+        String normalized = role == null ? "" : role.trim();
+        if (!"本人".equals(normalized)) {
+            return;
+        }
+        boolean exists = data.members().stream()
+                .filter(m -> m.role() != null)
+                .anyMatch(m -> !Objects.equals(m.id(), excludeId) && "本人".equals(m.role().trim()));
+        if (exists) {
+            throw new BadRequestException("已有一位本人，请先修改或删除原本人");
+        }
+    }
+
     private static void ensureUniqueTypeName(List<String> names, String name) {
         if (names.stream().filter(Objects::nonNull).anyMatch(n -> n.equalsIgnoreCase(name))) {
             throw new ConflictException("类型名称已存在：" + name);
@@ -488,6 +572,13 @@ public class LedgerService {
     private static List<AssetType> sortedAssetTypes(LedgerData data) {
         return data.assetTypes().stream()
                 .sorted(Comparator.comparingInt(AssetType::order)
+                        .thenComparing(t -> t.name() == null ? "" : t.name()))
+                .toList();
+    }
+
+    private static List<Institution> sortedInstitutions(LedgerData data) {
+        return data.institutions().stream()
+                .sorted(Comparator.comparingInt(Institution::order)
                         .thenComparing(t -> t.name() == null ? "" : t.name()))
                 .toList();
     }

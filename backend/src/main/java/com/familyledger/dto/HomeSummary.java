@@ -14,5 +14,6 @@ public record HomeSummary(
         BigDecimal monthlyExpense,
         BigDecimal net,
         List<ExpenseCategoryAmount> expenseByType,
+        List<InstitutionAssetSummary> institutions,
         int memberCount) {
 }

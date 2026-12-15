@@ -18,9 +18,16 @@ export interface ExpenseType {
   order: number;
 }
 
+export interface Institution {
+  id: string;
+  name: string;
+  order: number;
+}
+
 export interface IncomeRecord {
   id: string;
   memberId: string;
+  institutionId?: string | null;
   assetTypeId: string;
   amount: number;
   date: string;
@@ -30,6 +37,7 @@ export interface IncomeRecord {
 export interface ExpenseRecord {
   id: string;
   memberId: string;
+  institutionId?: string | null;
   expenseTypeId: string;
   assetTypeId: string;
   amount: number;
@@ -39,6 +47,7 @@ export interface ExpenseRecord {
 
 export interface OpeningBalance {
   memberId: string;
+  institutionId?: string | null;
   assetTypeId: string;
   amount: number;
 }
@@ -55,6 +64,22 @@ export interface ExpenseCategoryAmount {
   amount: number;
 }
 
+export interface ExpenseBreakdown {
+  period: string;
+  label: string;
+  start: string;
+  end: string;
+  total: number;
+  categories: ExpenseCategoryAmount[];
+}
+
+export interface InstitutionAssetSummary {
+  institutionId: string | null;
+  name: string;
+  total: number;
+  assets: AssetCard[];
+}
+
 export interface HomeSummary {
   month: string;
   monthStart: string;
@@ -65,6 +90,7 @@ export interface HomeSummary {
   monthlyExpense: number;
   net: number;
   expenseByType: ExpenseCategoryAmount[];
+  institutions: InstitutionAssetSummary[];
   memberCount: number;
 }
 
@@ -75,6 +101,7 @@ export interface MemberInput {
 
 export interface IncomeInput {
   memberId: string;
+  institutionId?: string | null;
   assetTypeId: string;
   amount: number;
   date: string;
@@ -83,6 +110,7 @@ export interface IncomeInput {
 
 export interface ExpenseInput {
   memberId: string;
+  institutionId?: string | null;
   expenseTypeId: string;
   assetTypeId: string;
   amount: number;
@@ -92,6 +120,18 @@ export interface ExpenseInput {
 
 export interface OpeningBalanceInput {
   memberId: string;
+  institutionId?: string | null;
   assetTypeId: string;
   amount: number;
+}
+
+export interface AuthStatus {
+  initialized: boolean;
+  mustSetCredentials: boolean;
+  authenticated: boolean;
+}
+
+export interface LoginResult {
+  token: string;
+  mustSetCredentials: boolean;
 }

@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import { formatMoneyValue } from '../lib/calculator';
 import { todayISO } from '../lib/format';
 import {
-  validateAmount,
+  isZeroAmount,
+  sanitizeAmountInput,
   validateDate,
   validateName,
   validateNote,
   validateOpeningAmount,
+  validateRecordAmount,
 } from '../lib/validation';
 import type {
   AssetType,
@@ -15,25 +18,33 @@ import type {
   ExpenseType,
   IncomeInput,
   IncomeRecord,
+  Institution,
   Member,
   MemberInput,
   OpeningBalance,
   OpeningBalanceInput,
 } from '../types';
+import { Calculator } from './Calculator';
+import { DateSelects } from './filters';
 import { Modal } from './ui';
 
 const ROLE_PRESETS = ['本人', '配偶', '子女', '父母', '其他'];
+const EMPTY_INSTITUTIONS: Institution[] = [];
 
 // ------------------------------------------------------------------ 成员
 
 export function MemberDialog({
   open,
   initial,
+  hasOtherOwner = false,
+  onResetPassword,
   onClose,
   onSubmit,
 }: {
   open: boolean;
   initial: Member | null;
+  hasOtherOwner?: boolean;
+  onResetPassword?: (originalPassword: string, newPassword: string) => Promise<void>;
   onClose: () => void;
   onSubmit: (input: MemberInput) => Promise<void>;
 }) {
@@ -41,16 +52,26 @@ export function MemberDialog({
   const [role, setRole] = useState('本人');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [originalPassword, setOriginalPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordError, setPasswordError] = useState('');
+  const [passwordBusy, setPasswordBusy] = useState(false);
 
   useEffect(() => {
     if (!open) {
       return;
     }
     setName(initial?.name ?? '');
-    setRole(initial?.role ?? '本人');
+    setRole(initial?.role ?? (hasOtherOwner ? '配偶' : '本人'));
     setError('');
     setBusy(false);
-  }, [open, initial]);
+    setOriginalPassword('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setPasswordError('');
+    setPasswordBusy(false);
+  }, [open, initial, hasOtherOwner]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -64,6 +85,10 @@ export function MemberDialog({
       setError(roleError);
       return;
     }
+    if (role.trim() === '本人' && hasOtherOwner) {
+      setError('已有一位本人，请先修改或删除原本人');
+      return;
+    }
     setBusy(true);
     try {
       await onSubmit({ name: name.trim(), role: role.trim() });
@@ -73,6 +98,43 @@ export function MemberDialog({
       setBusy(false);
     }
   };
+
+  const resetPassword = async () => {
+    if (!onResetPassword) {
+      return;
+    }
+    if (!originalPassword || !newPassword || !confirmPassword) {
+      setPasswordError('请填写原始密码、新密码与确认新密码');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPasswordError('新密码至少 8 位');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('两次输入的新密码不一致');
+      return;
+    }
+    if (newPassword === originalPassword) {
+      setPasswordError('新密码不能与原密码相同');
+      return;
+    }
+    setPasswordBusy(true);
+    setPasswordError('');
+    try {
+      await onResetPassword(originalPassword, newPassword);
+      setOriginalPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+    } catch (err) {
+      setPasswordError(err instanceof Error ? err.message : '重置密码失败');
+    } finally {
+      setPasswordBusy(false);
+    }
+  };
+
+  const showPasswordActions =
+    Boolean(initial) && initial?.role === '本人' && role.trim() === '本人' && Boolean(onResetPassword);
 
   return (
     <Modal
@@ -112,18 +174,71 @@ export function MemberDialog({
           />
         </label>
         <div className="chips" aria-label="常用角色">
-          {ROLE_PRESETS.map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              className={`chip${role === preset ? ' active' : ''}`}
-              onClick={() => setRole(preset)}
-            >
-              {preset}
-            </button>
-          ))}
+          {ROLE_PRESETS.map((preset) => {
+            const ownerDisabled = preset === '本人' && hasOtherOwner;
+            return (
+              <button
+                key={preset}
+                type="button"
+                className={`chip${role === preset ? ' active' : ''}`}
+                disabled={ownerDisabled}
+                title={ownerDisabled ? '已有一位本人，请先修改或删除原本人' : undefined}
+                onClick={() => setRole(preset)}
+              >
+                {preset}
+              </button>
+            );
+          })}
         </div>
-        <p className="form-hint">角色最多 20 个字符，同名成员会被拒绝。</p>
+        <p className="form-hint">
+          角色最多 20 个字符，同名成员会被拒绝。{hasOtherOwner ? '“本人”只能有一位。' : ''}
+        </p>
+
+        {showPasswordActions ? (
+          <div className="password-reset">
+            <p className="password-reset-title">重置登录密码</p>
+            <label className="field">
+              <span>原始密码</span>
+              <input
+                type="password"
+                value={originalPassword}
+                autoComplete="current-password"
+                onChange={(event) => setOriginalPassword(event.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>新密码</span>
+              <input
+                type="password"
+                value={newPassword}
+                autoComplete="new-password"
+                onChange={(event) => setNewPassword(event.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>确认新密码</span>
+              <input
+                type="password"
+                value={confirmPassword}
+                autoComplete="new-password"
+                onChange={(event) => setConfirmPassword(event.target.value)}
+              />
+            </label>
+            {passwordError ? (
+              <p className="form-error" role="alert">
+                {passwordError}
+              </p>
+            ) : null}
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={passwordBusy}
+              onClick={resetPassword}
+            >
+              {passwordBusy ? '重置中…' : '重置密码'}
+            </button>
+          </div>
+        ) : null}
         {error ? (
           <p className="form-error" role="alert">
             {error}
@@ -142,6 +257,7 @@ export function RecordDialog({
   members,
   assetTypes,
   expenseTypes,
+  institutions = EMPTY_INSTITUTIONS,
   initial,
   defaultMemberId,
   onClose,
@@ -152,15 +268,19 @@ export function RecordDialog({
   members: Member[];
   assetTypes: AssetType[];
   expenseTypes: ExpenseType[];
+  institutions?: Institution[];
   initial: IncomeRecord | ExpenseRecord | null;
   defaultMemberId?: string;
   onClose: () => void;
   onSubmit: (input: IncomeInput | ExpenseInput) => Promise<void>;
 }) {
   const [memberId, setMemberId] = useState('');
+  const [institutionId, setInstitutionId] = useState('');
   const [assetTypeId, setAssetTypeId] = useState('');
   const [expenseTypeId, setExpenseTypeId] = useState('');
   const [amount, setAmount] = useState('');
+  const [amountFocused, setAmountFocused] = useState(false);
+  const [calculatorOpen, setCalculatorOpen] = useState(false);
   const [date, setDate] = useState(todayISO);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
@@ -172,14 +292,19 @@ export function RecordDialog({
     }
     const expenseInitial = mode === 'expense' ? (initial as ExpenseRecord | null) : null;
     setMemberId(initial?.memberId ?? defaultMemberId ?? members[0]?.id ?? '');
+    setInstitutionId(
+      initial ? (initial.institutionId ?? '') : (institutions[0]?.id ?? ''),
+    );
     setAssetTypeId(initial?.assetTypeId ?? assetTypes[0]?.id ?? '');
     setExpenseTypeId(expenseInitial?.expenseTypeId ?? expenseTypes[0]?.id ?? '');
-    setAmount(initial ? initial.amount.toFixed(2) : '');
+    setAmount(initial && initial.amount !== 0 ? initial.amount.toFixed(2) : '');
+    setAmountFocused(false);
+    setCalculatorOpen(false);
     setDate(initial?.date ?? todayISO());
     setNote(initial?.note ?? '');
     setError('');
     setBusy(false);
-  }, [open, mode, initial, defaultMemberId, members, assetTypes, expenseTypes]);
+  }, [open, mode, initial, defaultMemberId, members, assetTypes, expenseTypes, institutions]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -195,7 +320,11 @@ export function RecordDialog({
       setError('请选择支出类型');
       return;
     }
-    const amountError = validateAmount(amount, mode === 'income' ? '收入金额' : '支出金额');
+    const normalizedAmount = amount.trim().replace(/\.$/, '');
+    const amountError = validateRecordAmount(
+      normalizedAmount,
+      mode === 'income' ? '收入金额' : '支出金额',
+    );
     if (amountError) {
       setError(amountError);
       return;
@@ -215,8 +344,9 @@ export function RecordDialog({
     try {
       const base = {
         memberId,
+        institutionId: institutionId || null,
         assetTypeId,
-        amount: Number(amount),
+        amount: normalizedAmount === '' ? 0 : Number(normalizedAmount),
         date,
         note: note.trim(),
       };
@@ -281,6 +411,21 @@ export function RecordDialog({
           ) : null}
 
           <label className="field">
+            <span>金融机构</span>
+            <select
+              value={institutionId}
+              onChange={(event) => setInstitutionId(event.target.value)}
+            >
+              <option value="">未指定</option>
+              {institutions.map((institution) => (
+                <option key={institution.id} value={institution.id}>
+                  {institution.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="field">
             <span>{mode === 'income' ? '资产类型' : '扣减资产类型'}</span>
             <select value={assetTypeId} onChange={(event) => setAssetTypeId(event.target.value)}>
               {assetTypes.map((type) => (
@@ -291,20 +436,56 @@ export function RecordDialog({
             </select>
           </label>
 
-          <label className="field">
-            <span>金额（元）</span>
+          <div className="field">
+            <div className="field-head">
+              <label htmlFor="record-amount">金额（元）</label>
+              <button
+                type="button"
+                className="link-btn calc-toggle"
+                aria-expanded={calculatorOpen}
+                onClick={() => setCalculatorOpen((open) => !open)}
+              >
+                计算器
+              </button>
+            </div>
             <input
+              id="record-amount"
               value={amount}
               inputMode="decimal"
-              placeholder="0.00"
-              onChange={(event) => setAmount(event.target.value)}
+              placeholder={amountFocused ? '' : '0.00'}
+              onChange={(event) => setAmount(sanitizeAmountInput(event.target.value))}
+              onFocus={() => setAmountFocused(true)}
+              onBlur={() => {
+                setAmountFocused(false);
+                setAmount((prev) => {
+                  const next = prev.replace(/\.$/, '');
+                  return isZeroAmount(next) ? '' : next;
+                });
+              }}
             />
-          </label>
+            {calculatorOpen ? (
+              <Calculator
+                initial={amount}
+                onClose={() => setCalculatorOpen(false)}
+                onConfirm={(value) => {
+                  setAmount(value === 0 ? '' : formatMoneyValue(value));
+                  setCalculatorOpen(false);
+                  setError('');
+                }}
+              />
+            ) : null}
+          </div>
 
-          <label className="field">
+          <div className="field">
             <span>记录日期</span>
-            <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
-          </label>
+            <DateSelects
+              value={date}
+              onChange={setDate}
+              mode="date"
+              maxDate={todayISO()}
+              label="记录日期"
+            />
+          </div>
 
           <label className="field field-wide">
             <span>备注（可选）</span>
@@ -341,10 +522,14 @@ export function TypeManager({
   open,
   sections,
   onClose,
+  title = '管理类型',
+  subtitle = '内置类型不可删除；已被记录使用的类型也不能删除',
 }: {
   open: boolean;
   sections: TypeSection[];
   onClose: () => void;
+  title?: string;
+  subtitle?: string;
 }) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
@@ -392,8 +577,8 @@ export function TypeManager({
   return (
     <Modal
       open={open}
-      title="管理类型"
-      subtitle="内置类型不可删除；已被记录使用的类型也不能删除"
+      title={title}
+      subtitle={subtitle}
       onClose={onClose}
       width={560}
       footer={
@@ -462,6 +647,7 @@ export function OpeningBalanceDialog({
   open,
   member,
   assetTypes,
+  institutions = EMPTY_INSTITUTIONS,
   balances,
   onClose,
   onSubmit,
@@ -469,43 +655,78 @@ export function OpeningBalanceDialog({
   open: boolean;
   member: Member | null;
   assetTypes: AssetType[];
+  institutions?: Institution[];
   balances: OpeningBalance[];
   onClose: () => void;
   onSubmit: (entries: OpeningBalanceInput[]) => Promise<void>;
 }) {
+  const [institutionId, setInstitutionId] = useState('');
   const [values, setValues] = useState<Record<string, string>>({});
+  const [focusedTypeId, setFocusedTypeId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const buildValues = (selectedInstitutionId: string) => {
+    const next: Record<string, string> = {};
+    assetTypes.forEach((type) => {
+      const found = balances.find(
+        (balance) =>
+          balance.assetTypeId === type.id &&
+          (balance.institutionId ?? '') === selectedInstitutionId,
+      );
+      next[type.id] = found && found.amount !== 0 ? found.amount.toFixed(2) : '';
+    });
+    return next;
+  };
 
   useEffect(() => {
     if (!open || !member) {
       return;
     }
-    const next: Record<string, string> = {};
-    assetTypes.forEach((type) => {
-      const found = balances.find((balance) => balance.assetTypeId === type.id);
-      next[type.id] = (found?.amount ?? 0).toFixed(2);
-    });
-    setValues(next);
+    const firstWithInstitution = balances.find((balance) => balance.institutionId);
+    let selected = '';
+    if (firstWithInstitution?.institutionId) {
+      selected = firstWithInstitution.institutionId;
+    } else if (balances.some((balance) => !balance.institutionId)) {
+      selected = '';
+    } else {
+      selected = institutions[0]?.id ?? '';
+    }
+    setInstitutionId(selected);
+    setValues(buildValues(selected));
     setError('');
     setBusy(false);
-  }, [open, member, assetTypes, balances]);
+    // buildValues 依赖 balances/assetTypes，这里按打开状态重新计算即可
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, member, assetTypes, institutions, balances]);
 
   if (!member) {
     return null;
   }
 
+  const changeInstitution = (value: string) => {
+    setInstitutionId(value);
+    setValues(buildValues(value));
+    setError('');
+  };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const entries: OpeningBalanceInput[] = [];
     for (const type of assetTypes) {
-      const raw = values[type.id] ?? '0';
+      const rawInput = (values[type.id] ?? '').trim().replace(/\.$/, '');
+      const raw = rawInput || '0';
       const message = validateOpeningAmount(raw, `${type.name}期初余额`);
       if (message) {
         setError(message);
         return;
       }
-      entries.push({ memberId: member.id, assetTypeId: type.id, amount: Number(raw) });
+      entries.push({
+        memberId: member.id,
+        institutionId: institutionId || null,
+        assetTypeId: type.id,
+        amount: Number(raw),
+      });
     }
     setBusy(true);
     try {
@@ -521,7 +742,7 @@ export function OpeningBalanceDialog({
     <Modal
       open={open}
       title={`${member.name} 的期初余额`}
-      subtitle="期初余额只计入资产，不计入当月收入"
+      subtitle="按金融机构填写；期初余额只计入资产，不计入当月收入"
       onClose={onClose}
       footer={
         <>
@@ -535,6 +756,19 @@ export function OpeningBalanceDialog({
       }
     >
       <form id="opening-form" className="form" onSubmit={submit}>
+        <label className="field">
+          <span>金融机构</span>
+          <select value={institutionId} onChange={(event) => changeInstitution(event.target.value)}>
+            <option value="">未分配</option>
+            {institutions.map((institution) => (
+              <option key={institution.id} value={institution.id}>
+                {institution.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="form-hint">选择机构后，填写该机构下各资产类型的期初余额。</p>
+
         <div className="opening-list">
           {assetTypes.map((type) => (
             <label key={type.id} className="opening-row">
@@ -542,9 +776,20 @@ export function OpeningBalanceDialog({
               <input
                 value={values[type.id] ?? ''}
                 inputMode="decimal"
-                placeholder="0.00"
+                placeholder={focusedTypeId === type.id ? '' : '0.00'}
+                onFocus={() => setFocusedTypeId(type.id)}
+                onBlur={() => {
+                  setFocusedTypeId(null);
+                  setValues((prev) => {
+                    const next = (prev[type.id] ?? '').replace(/\.$/, '');
+                    return { ...prev, [type.id]: isZeroAmount(next) ? '' : next };
+                  });
+                }}
                 onChange={(event) =>
-                  setValues((prev) => ({ ...prev, [type.id]: event.target.value }))
+                  setValues((prev) => ({
+                    ...prev,
+                    [type.id]: sanitizeAmountInput(event.target.value),
+                  }))
                 }
               />
             </label>

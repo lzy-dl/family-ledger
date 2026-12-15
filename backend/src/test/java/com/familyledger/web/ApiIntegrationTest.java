@@ -35,20 +35,23 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.familyledger.dto.ExpenseBreakdown;
 import com.familyledger.dto.ExpenseRequest;
 import com.familyledger.dto.HomeSummary;
 import com.familyledger.dto.IncomeRequest;
+import com.familyledger.dto.InstitutionRequest;
 import com.familyledger.dto.MemberRequest;
 import com.familyledger.dto.OpeningBalanceRequest;
 import com.familyledger.model.ExpenseRecord;
 import com.familyledger.model.IncomeRecord;
+import com.familyledger.model.Institution;
 import com.familyledger.model.LedgerData;
 import com.familyledger.model.Member;
 import com.familyledger.model.OpeningBalance;
 import com.familyledger.storage.JsonLedgerStore;
 
 /** 跨模块互通：REST 层验证收入/支出/期初余额对主页资产、收支对比、柱状图的实时影响。 */
-@SpringBootTest
+@SpringBootTest(properties = {"ledger.exit.enabled=false", "ledger.auth.enabled=false"})
 @AutoConfigureMockMvc
 class ApiIntegrationTest {
 
@@ -100,10 +103,26 @@ class ApiIntegrationTest {
     private Member createMember(String name) throws Exception {
         MvcResult result = mvc.perform(post("/api/members")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(mapper.writeValueAsBytes(new MemberRequest(name, "本人"))))
+                        .content(mapper.writeValueAsBytes(new MemberRequest(name, "其他"))))
                 .andExpect(status().isCreated())
                 .andReturn();
         return mapper.readValue(result.getResponse().getContentAsString(StandardCharsets.UTF_8), Member.class);
+    }
+
+    @Test
+    @DisplayName("“本人”唯一：第二位成员新增为本人返回 400")
+    void rejectsSecondOwner() throws Exception {
+        Member zhang = createMember("成员A");
+        mvc.perform(put("/api/members/{id}", zhang.id())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsBytes(new MemberRequest("成员A", "本人"))))
+                .andExpect(status().isOk());
+
+        mvc.perform(post("/api/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsBytes(new MemberRequest("成员B", "本人"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("已有一位本人，请先修改或删除原本人"));
     }
 
     private IncomeRecord createIncome(String memberId, String assetTypeId, String amount, LocalDate date) throws Exception {
@@ -245,9 +264,9 @@ class ApiIntegrationTest {
         mvc.perform(post("/api/incomes")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsBytes(new IncomeRequest(zhang.id(), "at-fixed",
-                                new BigDecimal("0.00"), LocalDate.now(), null))))
+                                new BigDecimal("-1.00"), LocalDate.now(), null))))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("收入金额必须大于 0"));
+                .andExpect(jsonPath("$.message").value("收入金额不能为负数"));
 
         mvc.perform(post("/api/incomes")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -324,6 +343,93 @@ class ApiIntegrationTest {
     }
 
     @Test
+    @DisplayName("金融机构：CRUD 与主页机构汇总互通，已使用机构不可删除")
+    void institutionCrudAndSummary() throws Exception {
+        Member member = createMember("成员A");
+
+        MvcResult bankResult = mvc.perform(post("/api/institutions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsBytes(new InstitutionRequest("招商银行"))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        Institution bank = mapper.readValue(
+                bankResult.getResponse().getContentAsString(StandardCharsets.UTF_8), Institution.class);
+
+        mvc.perform(post("/api/incomes")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsBytes(new IncomeRequest(member.id(), bank.id(),
+                                "at-fixed", new BigDecimal("1000.00"), LocalDate.now(), null))))
+                .andExpect(status().isCreated());
+        mvc.perform(post("/api/expenses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsBytes(new ExpenseRequest(member.id(), bank.id(),
+                                "et-food", "at-demand", new BigDecimal("200.00"), LocalDate.now(), null))))
+                .andExpect(status().isCreated());
+
+        HomeSummary summary = summary();
+        assertThat(summary.institutions()).hasSize(1);
+        assertThat(summary.institutions().get(0).name()).isEqualTo("招商银行");
+        assertThat(summary.institutions().get(0).total()).isEqualByComparingTo("800.00");
+        assertThat(summary.institutions().get(0).assets().get(0).amount())
+                .isEqualByComparingTo("1000.00");
+        assertThat(summary.institutions().get(0).assets().get(1).amount())
+                .isEqualByComparingTo("-200.00");
+
+        mvc.perform(delete("/api/institutions/" + bank.id()))
+                .andExpect(status().isConflict());
+
+        MvcResult unusedResult = mvc.perform(post("/api/institutions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsBytes(new InstitutionRequest("备用券商"))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        Institution unused = mapper.readValue(
+                unusedResult.getResponse().getContentAsString(StandardCharsets.UTF_8), Institution.class);
+        mvc.perform(delete("/api/institutions/" + unused.id()))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/institutions"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1));
+    }
+
+    @Test
+    @DisplayName("支出占比接口：day/month/year 汇总与非法周期 400")
+    void expenseBreakdownEndpoint() throws Exception {
+        Member member = createMember("成员A");
+        mvc.perform(post("/api/expenses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsBytes(new ExpenseRequest(member.id(),
+                                "et-food", "at-demand", new BigDecimal("30.00"), LocalDate.now(), null))))
+                .andExpect(status().isCreated());
+        mvc.perform(post("/api/expenses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsBytes(new ExpenseRequest(member.id(),
+                                "et-transport", "at-demand", new BigDecimal("20.00"), LocalDate.now(), null))))
+                .andExpect(status().isCreated());
+
+        MvcResult dayResult = mvc.perform(get("/api/home/expense-breakdown").param("period", "day"))
+                .andExpect(status().isOk())
+                .andReturn();
+        ExpenseBreakdown day = mapper.readValue(
+                dayResult.getResponse().getContentAsString(StandardCharsets.UTF_8),
+                ExpenseBreakdown.class);
+        assertThat(day.total()).isEqualByComparingTo("50.00");
+        assertThat(day.categories()).hasSize(2);
+        assertThat(day.categories().get(0).name()).isEqualTo("日常吃饭");
+
+        MvcResult yearResult = mvc.perform(get("/api/home/expense-breakdown").param("period", "year"))
+                .andExpect(status().isOk())
+                .andReturn();
+        ExpenseBreakdown year = mapper.readValue(
+                yearResult.getResponse().getContentAsString(StandardCharsets.UTF_8),
+                ExpenseBreakdown.class);
+        assertThat(year.total()).isEqualByComparingTo("50.00");
+
+        mvc.perform(get("/api/home/expense-breakdown").param("period", "week"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     @DisplayName("数据文件损坏：接口返回 500 与 storage_error，而不是 500 HTML 堆栈")
     void corruptFileReturnsStorageError() throws Exception {
         Files.createDirectories(DATA_DIR);
@@ -332,6 +438,26 @@ class ApiIntegrationTest {
         mvc.perform(get("/api/members"))
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.error").value("storage_error"));
+    }
+
+    @Test
+    @DisplayName("退出接口：仅允许本机回环地址，且必须是 JSON 请求")
+    void exitEndpointOnlyAllowsLoopback() throws Exception {
+        mvc.perform(post("/api/system/exit").contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("shutting_down"));
+
+        mvc.perform(post("/api/system/exit"))
+                .andExpect(status().isUnsupportedMediaType());
+
+        mvc.perform(post("/api/system/exit")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .with(request -> {
+                            request.setRemoteAddr("192.168.1.50");
+                            return request;
+                        }))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("forbidden"));
     }
 
     @Test

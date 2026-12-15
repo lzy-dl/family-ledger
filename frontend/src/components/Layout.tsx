@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
+import { ExitButton } from './ExitButton';
 
 const NAV_ITEMS = [
   { to: '/', label: '主页' },
@@ -140,6 +141,7 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
           <div className="topbar-actions">
             <span className="today">{dateText}</span>
+            <ExitButton />
             <button
               type="button"
               className="icon-btn theme-toggle"

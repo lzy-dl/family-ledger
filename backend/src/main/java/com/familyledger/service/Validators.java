@@ -45,6 +45,11 @@ public final class Validators {
         return value.trim();
     }
 
+    /** 可选引用：空值返回 null，用于“未分配金融机构”。 */
+    public static String optionalReference(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
     /**
      * 金额校验。
      *

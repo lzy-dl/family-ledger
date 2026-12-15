@@ -33,6 +33,52 @@ export function validateOpeningAmount(raw: string, label = '期初余额'): stri
   return validateAmountValue(raw, label, true);
 }
 
+/**
+ * 收入 / 支出金额：允许 0（空输入也按 0 处理）。
+ * 仅用于记录弹窗，普通金额校验仍使用 validateAmount。
+ */
+export function validateRecordAmount(raw: string, label = '金额'): string | null {
+  const value = raw.trim();
+  if (!value) {
+    return null;
+  }
+  const normalized = value.endsWith('.') ? value.slice(0, -1) : value;
+  if (!AMOUNT_PATTERN.test(normalized)) {
+    return `${label}格式不正确，最多两位小数`;
+  }
+  const num = Number(normalized);
+  if (num > MAX_AMOUNT) {
+    return `${label}超出上限 999999999999.99`;
+  }
+  return null;
+}
+
+/**
+ * 输入时即时清洗金额：
+ * 只保留数字与第一个小数点，最多两位小数，负号/字母/多余符号直接丢弃。
+ */
+export function sanitizeAmountInput(raw: string): string {
+  let value = raw.replace(/[^\d.]/g, '');
+  const firstDot = value.indexOf('.');
+  if (firstDot >= 0) {
+    value = value.slice(0, firstDot + 1) + value.slice(firstDot + 1).replace(/\./g, '');
+  }
+  if (value.startsWith('.')) {
+    value = `0${value}`;
+  }
+  const [integer, decimals] = value.split('.');
+  if (decimals === undefined) {
+    return integer;
+  }
+  return `${integer}.${decimals.slice(0, 2)}`;
+}
+
+/** 判断输入是否代表 0（0、0.、0.0、0.00、00 等），用于失焦后恢复 placeholder。 */
+export function isZeroAmount(raw: string): boolean {
+  const value = raw.trim().replace(/\.$/, '');
+  return /^\d+(?:\.\d{0,2})?$/.test(value) && Number(value) === 0;
+}
+
 export function validateName(raw: string, label: string): string | null {
   const value = raw.trim();
   if (!value) {

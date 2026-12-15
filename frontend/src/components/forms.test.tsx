@@ -1,7 +1,14 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { todayISO } from '../lib/format';
-import type { AssetType, ExpenseType, Member, OpeningBalance } from '../types';
+import type {
+  AssetType,
+  ExpenseType,
+  IncomeRecord,
+  Institution,
+  Member,
+  OpeningBalance,
+} from '../types';
 import {
   MemberDialog,
   OpeningBalanceDialog,
@@ -82,6 +89,82 @@ describe('MemberDialog', () => {
 
     expect(await screen.findByText('家庭成员名称已存在：成员A')).toBeInTheDocument();
   });
+
+  it('已有本人时“本人”选项禁用，默认角色为配偶', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const { container } = render(
+      <MemberDialog open initial={null} hasOtherOwner onClose={vi.fn()} onSubmit={onSubmit} />,
+    );
+
+    expect(screen.getByLabelText('角色')).toHaveValue('配偶');
+    expect(screen.getByRole('button', { name: '本人' })).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '成员C' } });
+    fireEvent.submit(container.querySelector('#member-form') as HTMLFormElement);
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith({ name: '成员C', role: '配偶' });
+    });
+  });
+
+  it('已有本人时手输“本人”会被拒绝', () => {
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <MemberDialog open initial={null} hasOtherOwner onClose={vi.fn()} onSubmit={onSubmit} />,
+    );
+
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '成员C' } });
+    fireEvent.change(screen.getByLabelText('角色'), { target: { value: '本人' } });
+    fireEvent.submit(container.querySelector('#member-form') as HTMLFormElement);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('已有一位本人');
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('只有编辑“本人”时才显示重置密码区', () => {
+    const { rerender } = render(
+      <MemberDialog
+        open
+        initial={{ id: 'm-1', name: '成员A', role: '本人' }}
+        onResetPassword={vi.fn()}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('重置登录密码')).toBeInTheDocument();
+
+    rerender(
+      <MemberDialog
+        open
+        initial={{ id: 'm-2', name: '成员B', role: '配偶' }}
+        onResetPassword={vi.fn()}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText('重置登录密码')).not.toBeInTheDocument();
+  });
+
+  it('重置密码要求两次输入一致', () => {
+    const onResetPassword = vi.fn();
+    render(
+      <MemberDialog
+        open
+        initial={{ id: 'm-1', name: '成员A', role: '本人' }}
+        onResetPassword={onResetPassword}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('原始密码'), { target: { value: 'old-pass-123' } });
+    fireEvent.change(screen.getByLabelText('新密码'), { target: { value: 'new-pass-456' } });
+    fireEvent.change(screen.getByLabelText('确认新密码'), { target: { value: 'new-pass-789' } });
+    fireEvent.click(screen.getByRole('button', { name: '重置密码' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent('两次输入的新密码不一致');
+    expect(onResetPassword).not.toHaveBeenCalled();
+  });
 });
 
 describe('RecordDialog', () => {
@@ -107,6 +190,7 @@ describe('RecordDialog', () => {
     await waitFor(() => {
       expect(onSubmit).toHaveBeenCalledWith({
         memberId: 'm-1',
+        institutionId: null,
         assetTypeId: 'at-fixed',
         amount: 100.5,
         date: todayISO(),
@@ -138,6 +222,7 @@ describe('RecordDialog', () => {
     await waitFor(() => {
       expect(onSubmit).toHaveBeenCalledWith({
         memberId: 'm-1',
+        institutionId: null,
         assetTypeId: 'at-fixed',
         expenseTypeId: 'et-food',
         amount: 50,
@@ -147,8 +232,34 @@ describe('RecordDialog', () => {
     });
   });
 
-  it('金额为空时提示且不提交', () => {
-    const onSubmit = vi.fn();
+  it('收入选择金融机构后随表单提交', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const bank: Institution = { id: 'inst-1', name: '招商银行', order: 1 };
+    const { container } = render(
+      <RecordDialog
+        open
+        mode="income"
+        members={MEMBERS}
+        assetTypes={ASSET_TYPES}
+        expenseTypes={EXPENSE_TYPES}
+        institutions={[bank]}
+        initial={null}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    expect(screen.getByLabelText('金融机构')).toHaveValue('inst-1');
+    fireEvent.change(screen.getByLabelText('金额（元）'), { target: { value: '10' } });
+    fireEvent.submit(container.querySelector('#record-form') as HTMLFormElement);
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ institutionId: 'inst-1' }));
+    });
+  });
+
+  it('金额为空时按 0 提交，不提示', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
     const { container } = render(
       <RecordDialog
         open
@@ -164,8 +275,189 @@ describe('RecordDialog', () => {
 
     fireEvent.submit(container.querySelector('#record-form') as HTMLFormElement);
 
-    expect(screen.getByRole('alert')).toHaveTextContent('收入金额不能为空');
-    expect(onSubmit).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith({
+        memberId: 'm-1',
+        institutionId: null,
+        assetTypeId: 'at-fixed',
+        amount: 0,
+        date: todayISO(),
+        note: '',
+      });
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('输入 0 时按 0 提交', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const { container } = render(
+      <RecordDialog
+        open
+        mode="income"
+        members={MEMBERS}
+        assetTypes={ASSET_TYPES}
+        expenseTypes={EXPENSE_TYPES}
+        initial={null}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('金额（元）'), { target: { value: '0' } });
+    fireEvent.submit(container.querySelector('#record-form') as HTMLFormElement);
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ amount: 0 })));
+  });
+
+  it('输入时过滤文字、负号并限制两位小数', () => {
+    render(
+      <RecordDialog
+        open
+        mode="income"
+        members={MEMBERS}
+        assetTypes={ASSET_TYPES}
+        expenseTypes={EXPENSE_TYPES}
+        initial={null}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByLabelText('金额（元）');
+    fireEvent.change(input, { target: { value: 'abc-12.345' } });
+    expect(input).toHaveValue('12.34');
+
+    fireEvent.change(input, { target: { value: '12.3.4' } });
+    expect(input).toHaveValue('12.34');
+
+    fireEvent.change(input, { target: { value: '-5' } });
+    expect(input).toHaveValue('5');
+  });
+
+  it('金额框聚焦时隐藏 0.00，失焦后恢复占位', () => {
+    render(
+      <RecordDialog
+        open
+        mode="income"
+        members={MEMBERS}
+        assetTypes={ASSET_TYPES}
+        expenseTypes={EXPENSE_TYPES}
+        initial={null}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByLabelText('金额（元）');
+    expect(input).toHaveAttribute('placeholder', '0.00');
+
+    fireEvent.focus(input);
+    expect(input).toHaveAttribute('placeholder', '');
+
+    fireEvent.blur(input);
+    expect(input).toHaveAttribute('placeholder', '0.00');
+  });
+
+  it('输入 0 后失焦回到 placeholder', () => {
+    render(
+      <RecordDialog
+        open
+        mode="income"
+        members={MEMBERS}
+        assetTypes={ASSET_TYPES}
+        expenseTypes={EXPENSE_TYPES}
+        initial={null}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByLabelText('金额（元）');
+    fireEvent.change(input, { target: { value: '0' } });
+    expect(input).toHaveValue('0');
+
+    fireEvent.blur(input);
+    expect(input).toHaveValue('');
+    expect(input).toHaveAttribute('placeholder', '0.00');
+  });
+
+  it('编辑金额为 0 的记录时显示 placeholder', () => {
+    const zeroRecord: IncomeRecord = {
+      id: 'in-zero',
+      memberId: 'm-1',
+      institutionId: null,
+      assetTypeId: 'at-fixed',
+      amount: 0,
+      date: '2026-12-01',
+      note: '',
+    };
+    render(
+      <RecordDialog
+        open
+        mode="income"
+        members={MEMBERS}
+        assetTypes={ASSET_TYPES}
+        expenseTypes={EXPENSE_TYPES}
+        initial={zeroRecord}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByLabelText('金额（元）');
+    expect(input).toHaveValue('');
+    expect(input).toHaveAttribute('placeholder', '0.00');
+  });
+
+  it('计算器结果为 0 时金额回到 placeholder', () => {
+    render(
+      <RecordDialog
+        open
+        mode="income"
+        members={MEMBERS}
+        assetTypes={ASSET_TYPES}
+        expenseTypes={EXPENSE_TYPES}
+        initial={null}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '计算器' }));
+    fireEvent.click(screen.getByRole('button', { name: '2' }));
+    fireEvent.click(screen.getByRole('button', { name: '减' }));
+    fireEvent.click(screen.getByRole('button', { name: '2' }));
+    fireEvent.click(screen.getByRole('button', { name: '等于' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认填入' }));
+
+    const input = screen.getByLabelText('金额（元）');
+    expect(input).toHaveValue('');
+    expect(input).toHaveAttribute('placeholder', '0.00');
+  });
+
+  it('计算器确认后把结果填入金额', () => {
+    render(
+      <RecordDialog
+        open
+        mode="income"
+        members={MEMBERS}
+        assetTypes={ASSET_TYPES}
+        expenseTypes={EXPENSE_TYPES}
+        initial={null}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '计算器' }));
+    fireEvent.click(screen.getByRole('button', { name: '2' }));
+    fireEvent.click(screen.getByRole('button', { name: '加' }));
+    fireEvent.click(screen.getByRole('button', { name: '3' }));
+    fireEvent.click(screen.getByRole('button', { name: '等于' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认填入' }));
+
+    expect(screen.getByLabelText('金额（元）')).toHaveValue('5.00');
+    expect(screen.queryByRole('group', { name: '计算器' })).not.toBeInTheDocument();
   });
 
   it('编辑时回填记录字段', () => {
@@ -191,7 +483,9 @@ describe('RecordDialog', () => {
     );
 
     expect(screen.getByLabelText('金额（元）')).toHaveValue('25.50');
-    expect(screen.getByLabelText('记录日期')).toHaveValue('2026-12-02');
+    expect(screen.getByLabelText('记录日期年')).toHaveValue('2026');
+    expect(screen.getByLabelText('记录日期月')).toHaveValue('12');
+    expect(screen.getByLabelText('记录日期日')).toHaveValue('2');
     expect(screen.getByLabelText('备注（可选）')).toHaveValue('午饭');
   });
 });
@@ -275,20 +569,21 @@ describe('OpeningBalanceDialog', () => {
     );
 
     expect(screen.getByLabelText('定期')).toHaveValue('100.00');
-    expect(screen.getByLabelText('活期')).toHaveValue('0.00');
+    expect(screen.getByLabelText('活期')).toHaveValue('');
+    expect(screen.getByLabelText('活期')).toHaveAttribute('placeholder', '0.00');
 
     fireEvent.change(screen.getByLabelText('活期'), { target: { value: '50' } });
     fireEvent.submit(container.querySelector('#opening-form') as HTMLFormElement);
 
     await waitFor(() => {
       expect(onSubmit).toHaveBeenCalledWith([
-        { memberId: 'm-1', assetTypeId: 'at-fixed', amount: 100 },
-        { memberId: 'm-1', assetTypeId: 'at-demand', amount: 50 },
+        { memberId: 'm-1', institutionId: null, assetTypeId: 'at-fixed', amount: 100 },
+        { memberId: 'm-1', institutionId: null, assetTypeId: 'at-demand', amount: 50 },
       ]);
     });
   });
 
-  it('非法金额不提交', () => {
+  it('超出上限的期初金额不提交', () => {
     const onSubmit = vi.fn();
     const { container } = render(
       <OpeningBalanceDialog
@@ -301,11 +596,63 @@ describe('OpeningBalanceDialog', () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('定期'), { target: { value: '1.234' } });
+    fireEvent.change(screen.getByLabelText('定期'), { target: { value: '9999999999999' } });
     fireEvent.submit(container.querySelector('#opening-form') as HTMLFormElement);
 
-    expect(screen.getByRole('alert')).toHaveTextContent('定期期初余额格式不正确，最多两位小数');
+    expect(screen.getByRole('alert')).toHaveTextContent('定期期初余额超出上限');
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('期初金额 0 显示 placeholder，聚焦隐藏、失焦恢复', () => {
+    render(
+      <OpeningBalanceDialog
+        open
+        member={MEMBERS[0]}
+        assetTypes={ASSET_TYPES}
+        balances={[{ memberId: 'm-1', assetTypeId: 'at-fixed', amount: 0 }]}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByLabelText('定期');
+    expect(input).toHaveValue('');
+    expect(input).toHaveAttribute('placeholder', '0.00');
+
+    fireEvent.focus(input);
+    expect(input).toHaveAttribute('placeholder', '');
+
+    fireEvent.change(input, { target: { value: '0' } });
+    fireEvent.blur(input);
+    expect(input).toHaveValue('');
+    expect(input).toHaveAttribute('placeholder', '0.00');
+  });
+
+  it('按选择的金融机构保存期初余额', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const bank: Institution = { id: 'inst-1', name: '招商银行', order: 1 };
+    const { container } = render(
+      <OpeningBalanceDialog
+        open
+        member={MEMBERS[0]}
+        assetTypes={ASSET_TYPES}
+        institutions={[bank]}
+        balances={[]}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    expect(screen.getByLabelText('金融机构')).toHaveValue('inst-1');
+    fireEvent.change(screen.getByLabelText('定期'), { target: { value: '500' } });
+    fireEvent.submit(container.querySelector('#opening-form') as HTMLFormElement);
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith([
+        { memberId: 'm-1', institutionId: 'inst-1', assetTypeId: 'at-fixed', amount: 500 },
+        { memberId: 'm-1', institutionId: 'inst-1', assetTypeId: 'at-demand', amount: 0 },
+      ]);
+    });
   });
 
   it('没有成员时不渲染', () => {

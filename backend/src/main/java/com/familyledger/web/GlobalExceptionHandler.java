@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -13,6 +14,7 @@ import com.familyledger.dto.ApiError;
 import com.familyledger.error.BadRequestException;
 import com.familyledger.error.ConflictException;
 import com.familyledger.error.NotFoundException;
+import com.familyledger.error.UnauthorizedException;
 import com.familyledger.storage.StorageException;
 
 /** 把业务异常翻译成统一的 JSON 错误响应，避免前端拿到 HTML 堆栈页。 */
@@ -39,6 +41,12 @@ public class GlobalExceptionHandler {
         return new ApiError("conflict", e.getMessage());
     }
 
+    @ExceptionHandler(UnauthorizedException.class)
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
+    public ApiError unauthorized(UnauthorizedException e) {
+        return new ApiError("unauthorized", e.getMessage());
+    }
+
     @ExceptionHandler(StorageException.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public ApiError storage(StorageException e) {
@@ -50,6 +58,12 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ApiError unreadable(HttpMessageNotReadableException e) {
         return new ApiError("bad_request", "请求内容格式错误，请检查金额与日期格式");
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    @ResponseStatus(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
+    public ApiError unsupportedMediaType(HttpMediaTypeNotSupportedException e) {
+        return new ApiError("unsupported_media_type", "请求 Content-Type 不支持，请使用 application/json");
     }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)

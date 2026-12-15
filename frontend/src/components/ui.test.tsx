@@ -17,6 +17,14 @@ describe('PageHeader', () => {
     expect(screen.getByText('副标题')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '新增' })).toBeInTheDocument();
   });
+
+  it('不传标题时只渲染副标题与操作区', () => {
+    render(<PageHeader subtitle="副标题" actions={<button>新增</button>} />);
+
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+    expect(screen.getByText('副标题')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '新增' })).toBeInTheDocument();
+  });
 });
 
 describe('EmptyState', () => {

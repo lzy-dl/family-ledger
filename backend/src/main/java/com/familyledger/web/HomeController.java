@@ -5,6 +5,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.familyledger.dto.ExpenseBreakdown;
 import com.familyledger.dto.HomeSummary;
 import com.familyledger.service.LedgerService;
 import com.familyledger.service.StatisticsService;
@@ -28,5 +29,13 @@ public class HomeController {
     @GetMapping("/summary")
     public HomeSummary summary(@RequestParam(required = false) String month) {
         return statisticsService.summary(ledgerService.snapshot(), month);
+    }
+
+    /** 支出类型占比：period=year|month|day，date 省略时取今天。 */
+    @GetMapping("/expense-breakdown")
+    public ExpenseBreakdown expenseBreakdown(
+            @RequestParam(required = false) String period,
+            @RequestParam(required = false) String date) {
+        return statisticsService.expenseBreakdown(ledgerService.snapshot(), period, date);
     }
 }
